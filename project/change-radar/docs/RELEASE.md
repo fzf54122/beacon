@@ -19,6 +19,7 @@ Beacon is a local-first Rust application. It deliberately implements the determi
 - Cloud accounts, telemetry, notifications, remote storage or automatic model calls.
 - Formal Rattle proofs. The project language was changed to Rust only with user authorization after the Rattle feasibility gate could not be run in this environment.
 - A release installer or cross-platform packaging. The supported build target is the Rust toolchain on the host where Beacon runs.
+- Automatic LLM summaries, arbitrary HTML scraping, and formal Rattle proofs remain explicitly out of scope; this Rust release is not evidence that the original Rattle feasibility gate passed.
 
 ## Checks
 

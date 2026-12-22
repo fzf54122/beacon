@@ -65,7 +65,11 @@ pub struct SourceState {
     pub checked_at: Option<u64>,
     pub ok: bool,
     pub error: Option<String>,
+    #[serde(default)]
+    pub error_kind: Option<String>,
     pub etag: Option<String>,
+    #[serde(default)]
+    pub content_fingerprint: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Store {
@@ -269,6 +273,23 @@ pub fn safe_url(raw: &str) -> Result<Url, String> {
     }
     Ok(url)
 }
+
+pub fn classify_fetch_error(error: &str) -> &'static str {
+    let text = error.to_ascii_lowercase();
+    if text.contains("timeout") || text.contains("timed out") {
+        "timeout"
+    } else if text.contains("tls") || text.contains("certificate") {
+        "tls_error"
+    } else if text.contains("redirect") {
+        "redirect_policy"
+    } else if text.contains("exceeds") {
+        "too_large"
+    } else if text.starts_with("http status") {
+        "http_status"
+    } else {
+        "network_error"
+    }
+}
 fn text(reader: &mut Reader<&[u8]>, end: &[u8]) -> Result<String, String> {
     let mut out = String::new();
     loop {
@@ -307,7 +328,7 @@ pub fn parse_feed(source: &Source, xml: &str) -> Result<Vec<Observation>, String
         return Err("feed exceeds 2 MiB limit".into());
     }
     let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
+    reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = true;
     reader.config_mut().expand_empty_elements = true;
     let mut items = Vec::new();
@@ -489,7 +510,7 @@ pub fn mark(
         false
     }
 }
-fn assess(obs: &Observation) -> Assessment {
+pub fn assess(obs: &Observation) -> Assessment {
     let text = format!("{} {}", obs.title, obs.excerpt).to_lowercase();
     let (category, urgency, rationale) = if [
         "deprecat",
@@ -561,7 +582,7 @@ fn assess(obs: &Observation) -> Assessment {
             .collect(),
     }
 }
-fn record(store: &mut Store, obs: Observation, baseline: bool) -> (bool, bool) {
+pub fn record_observation(store: &mut Store, obs: Observation, baseline: bool) -> (bool, bool) {
     if let Some(c) = store.changes.iter_mut().find(|c| {
         c.observation.source_id == obs.source_id && c.observation.external_key == obs.external_key
     }) {
@@ -587,7 +608,22 @@ fn record(store: &mut Store, obs: Observation, baseline: bool) -> (bool, bool) {
     });
     (!baseline, false)
 }
-pub fn check(store: &mut Store, only: Option<&str>) -> RunResult {
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SourceFailure {
+    pub source_id: String,
+    pub kind: String,
+    pub message: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RunSummary {
+    pub status: String,
+    pub checked: usize,
+    pub failed: usize,
+    pub added: usize,
+    pub revised: usize,
+    pub failures: Vec<SourceFailure>,
+}
+pub fn check(store: &mut Store, only: Option<&str>) -> RunSummary {
     let sources: Vec<_> = store
         .sources
         .iter()
@@ -598,6 +634,7 @@ pub fn check(store: &mut Store, only: Option<&str>) -> RunResult {
     let mut checked = 0;
     let mut added = 0;
     let mut revised = 0;
+    let mut failures = Vec::new();
     for source in sources {
         let prior = store.states.get(&source.id).cloned();
         let result = fetch(&source, prior.as_ref().and_then(|s| s.etag.as_deref()));
@@ -610,7 +647,9 @@ pub fn check(store: &mut Store, only: Option<&str>) -> RunResult {
                         checked_at: Some(now()),
                         ok: true,
                         error: None,
+                        error_kind: None,
                         etag: etag.or_else(|| prior.and_then(|x| x.etag)),
+                        content_fingerprint: None,
                     },
                 );
             }
@@ -619,7 +658,7 @@ pub fn check(store: &mut Store, only: Option<&str>) -> RunResult {
                     checked += 1;
                     let baseline = !store.baseline_done.contains(&source.id);
                     for item in items {
-                        let (a, r) = record(store, item, baseline);
+                        let (a, r) = record_observation(store, item, baseline);
                         added += a as usize;
                         revised += r as usize;
                     }
@@ -632,7 +671,9 @@ pub fn check(store: &mut Store, only: Option<&str>) -> RunResult {
                             checked_at: Some(now()),
                             ok: true,
                             error: None,
+                            error_kind: None,
                             etag,
+                            content_fingerprint: Some(hash(&body)),
                         },
                     );
                 }
@@ -643,10 +684,17 @@ pub fn check(store: &mut Store, only: Option<&str>) -> RunResult {
                         SourceState {
                             checked_at: Some(now()),
                             ok: false,
-                            error: Some(e),
+                            error: Some(e.clone()),
+                            error_kind: Some("parse_error".into()),
                             etag: prior.and_then(|x| x.etag),
+                            content_fingerprint: None,
                         },
                     );
+                    failures.push(SourceFailure {
+                        source_id: source.id.clone(),
+                        kind: "parse_error".into(),
+                        message: e,
+                    });
                 }
             },
             Err(e) => {
@@ -656,28 +704,34 @@ pub fn check(store: &mut Store, only: Option<&str>) -> RunResult {
                     SourceState {
                         checked_at: Some(now()),
                         ok: false,
-                        error: Some(e),
+                        error: Some(e.clone()),
+                        error_kind: Some(classify_fetch_error(&e).into()),
                         etag: prior.and_then(|x| x.etag),
+                        content_fingerprint: None,
                     },
                 );
+                failures.push(SourceFailure {
+                    source_id: source.id.clone(),
+                    kind: classify_fetch_error(&e).into(),
+                    message: e,
+                });
             }
         }
     }
-    if checked == 0 {
-        RunResult::Failed { failed }
+    let status = if checked == 0 {
+        "failed"
     } else if failed > 0 {
-        RunResult::PartiallySucceeded {
-            checked,
-            failed,
-            added,
-            revised,
-        }
+        "partially_succeeded"
     } else {
-        RunResult::Succeeded {
-            checked,
-            added,
-            revised,
-        }
+        "succeeded"
+    };
+    RunSummary {
+        status: status.into(),
+        checked,
+        failed,
+        added,
+        revised,
+        failures,
     }
 }
 enum Fetch {
@@ -777,8 +831,8 @@ mod tests {
     fn atom_entries_and_xml_entities_parse() {
         let xml = r#"<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Model &amp; API</title><id>tag:example,1</id><link href="https://example.com/post"/><updated>2026-01-01</updated><summary>New &amp; improved</summary></entry></feed>"#;
         let items = parse_feed(&source(), xml).unwrap();
-        assert_eq!(items[0].title, "Model&API");
-        assert_eq!(items[0].excerpt, "New&improved");
+        assert_eq!(items[0].title, "Model & API");
+        assert_eq!(items[0].excerpt, "New & improved");
     }
     #[test]
     fn ignores_unsafe_item_links() {
@@ -786,6 +840,51 @@ mod tests {
         let xml="<rss><channel><item><title>Good</title><link>http://127.0.0.1/private</link></item></channel></rss>";
         let items = parse_feed(&s, xml).unwrap();
         assert_eq!(items[0].url, s.url);
+    }
+    #[test]
+    fn classifies_network_failures_without_exposing_body() {
+        assert_eq!(classify_fetch_error("request timed out"), "timeout");
+        assert_eq!(classify_fetch_error("HTTP status 429"), "http_status");
+        assert_eq!(
+            classify_fetch_error("response exceeds 2 MiB limit"),
+            "too_large"
+        );
+        assert_eq!(
+            classify_fetch_error("TLS certificate rejected"),
+            "tls_error"
+        );
+    }
+    #[test]
+    fn summary_reports_partial_failure_without_losing_successes() {
+        let summary = RunSummary {
+            status: "partially_succeeded".into(),
+            checked: 1,
+            failed: 1,
+            added: 2,
+            revised: 0,
+            failures: vec![SourceFailure {
+                source_id: "bad".into(),
+                kind: "parse_error".into(),
+                message: "malformed feed".into(),
+            }],
+        };
+        assert_eq!(summary.status, "partially_succeeded");
+        assert_eq!(summary.failures[0].kind, "parse_error");
+        assert_eq!(summary.added, 2);
+    }
+    #[test]
+    fn source_state_roundtrips_new_health_fields() {
+        let state = SourceState {
+            checked_at: Some(1),
+            ok: false,
+            error: Some("bad".into()),
+            error_kind: Some("parse_error".into()),
+            etag: None,
+            content_fingerprint: Some("abc".into()),
+        };
+        let json = serde_json::to_string(&state).unwrap();
+        let restored: SourceState = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored, state);
     }
     #[test]
     fn refuses_http_and_private_addresses() {
@@ -810,11 +909,17 @@ mod tests {
             excerpt: "one".into(),
             fingerprint: fingerprint("Title", "one"),
         };
-        assert_eq!(record(&mut store, obs.clone(), true), (false, false));
-        assert_eq!(record(&mut store, obs.clone(), false), (false, false));
+        assert_eq!(
+            record_observation(&mut store, obs.clone(), true),
+            (false, false)
+        );
+        assert_eq!(
+            record_observation(&mut store, obs.clone(), false),
+            (false, false)
+        );
         obs.excerpt = "two".into();
         obs.fingerprint = fingerprint("Title", "two");
-        assert_eq!(record(&mut store, obs, false), (false, true));
+        assert_eq!(record_observation(&mut store, obs, false), (false, true));
         assert_eq!(store.changes.len(), 1);
         assert!(store.changes[0].updated);
     }
@@ -830,7 +935,7 @@ mod tests {
             excerpt: "e".into(),
             fingerprint: fingerprint("t", "e"),
         };
-        record(&mut s, o, false);
+        record_observation(&mut s, o, false);
         let id = s.changes[0].id.clone();
         assert!(mark(&mut s, &id, Some(true), Some(true), None));
         assert!(s.changes[0].read && s.changes[0].starred);

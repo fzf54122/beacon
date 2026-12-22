@@ -11,7 +11,7 @@
 - Stable source/item keys, first-check baseline, repeat suppression, changed-content detection, local read/star/hide states.
 - Local JSON store with schema version and atomic replacement; no account or cloud service.
 - Loopback-only browser UI at `http://127.0.0.1:8765`.
-- No LLM enrichment, custom URL input, HTML scraper, auto-poll scheduler, import/export or multi-user service.
+- No LLM enrichment, HTML scraper, or multi-user service. Import/export, low-frequency auto-polling, and RSS/Atom custom sources are included; arbitrary HTML URLs remain disabled.
 
 Sources marked disabled are catalog candidates only. The configured RSS/Atom endpoint must return a feed; a regular HTML changelog page is not silently treated as parsed. Check status is saved per source.
 
@@ -23,7 +23,7 @@ Requires Rust 1.85 or newer.
 cargo run --release --locked
 ```
 
-Open <http://127.0.0.1:8765>. Data is stored at `~/.local/share/change-radar/store.json`. Override with `CHANGE_RADAR_DATA=/absolute/path/store.json`.
+Open <http://127.0.0.1:8765>. Data is stored at `~/.local/share/change-radar/store.json`. Override with `CHANGE_RADAR_DATA=/absolute/path/store.json`. The scheduler defaults to 6 hours; set `BEACON_POLL_MINUTES` (minimum 60) or `BEACON_NO_SCHEDULER=1`.
 
 ## Verify
 
