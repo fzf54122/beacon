@@ -183,7 +183,7 @@ pub fn default_sources() -> Vec<Source> {
             name: "Dify Releases".into(),
             url: "https://github.com/langgenius/dify/releases.atom".into(),
             pack_id: "dev-tools".into(),
-            enabled: true,
+            enabled: false,
         },
         Source {
             id: "dify".into(),
@@ -1095,6 +1095,25 @@ mod tests {
         assert!(mark(&mut s, &id, Some(true), Some(true), None));
         assert!(s.changes[0].read && s.changes[0].starred);
         assert_eq!(s.changes[0].observation.title, "t");
+    }
+    #[test]
+    fn default_sources_enable_only_verified_feeds() {
+        let sources = default_sources();
+        assert!(
+            sources
+                .iter()
+                .find(|s| s.id == "claude-code")
+                .unwrap()
+                .enabled
+        );
+        assert!(
+            !sources
+                .iter()
+                .find(|s| s.id == "dify-releases")
+                .unwrap()
+                .enabled
+        );
+        assert!(!sources.iter().find(|s| s.id == "cursor").unwrap().enabled);
     }
     #[test]
     fn first_successful_empty_feed_marks_baseline() {

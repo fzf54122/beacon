@@ -111,7 +111,10 @@ mod tests {
         let releases = catalog.metadata("claude-code").unwrap();
         assert_eq!(releases.format, SourceFormat::RssAtom);
         assert_eq!(releases.support, SourceSupport::Supported);
-        assert_eq!(catalog.metadata("cursor").unwrap().format, SourceFormat::Html);
+        assert_eq!(
+            catalog.metadata("cursor").unwrap().format,
+            SourceFormat::Html
+        );
         assert_eq!(catalog.entries().count(), catalog.sources.len());
     }
 }
