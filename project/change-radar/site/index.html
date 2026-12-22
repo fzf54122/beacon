@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Beacon is a local-first official-source AI change radar.">
+  <title>Beacon — Official-source AI change radar</title>
+  <style>
+    :root { color-scheme: dark; font: 16px/1.6 system-ui, sans-serif; background: #0d1118; color: #e9edf5; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    a { color: #9dc5ff; }
+    .wrap { max-width: 980px; margin: auto; padding: 28px 20px 64px; }
+    header { display: flex; align-items: center; gap: 16px; border-bottom: 1px solid #283143; padding: 12px 0 22px; }
+    header strong { margin-right: auto; font-size: 1.2rem; }
+    .hero { padding: 76px 0 52px; max-width: 760px; }
+    .eyebrow { color: #a6c7fa; letter-spacing: .08em; text-transform: uppercase; font-size: .78rem; }
+    h1 { font-size: clamp(2.4rem, 8vw, 5.5rem); line-height: 1; margin: 16px 0; letter-spacing: -.06em; }
+    h2 { margin-top: 42px; }
+    .lede { color: #b8c2d5; font-size: 1.2rem; max-width: 680px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
+    .button { display: inline-block; padding: 10px 16px; border-radius: 8px; text-decoration: none; background: #a6c7fa; color: #0d1118; font-weight: 700; }
+    .button.secondary { color: #e9edf5; background: #252e40; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+    .card { border: 1px solid #283143; border-radius: 12px; padding: 18px; background: #161c27; }
+    .card h3 { margin-top: 0; }
+    .muted { color: #96a1b5; }
+    code, pre { background: #111722; border-radius: 8px; }
+    code { padding: 2px 5px; }
+    pre { overflow: auto; padding: 16px; border: 1px solid #283143; }
+    footer { border-top: 1px solid #283143; margin-top: 58px; padding-top: 20px; color: #96a1b5; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header><strong>Beacon</strong><a href="https://fzf54122.github.io/">All projects</a><a href="https://github.com/fzf54122/beacon">Source ↗</a></header>
+    <main>
+      <section class="hero">
+        <div class="eyebrow">Official-source AI change radar</div>
+        <h1>Official updates, grounded in evidence.</h1>
+        <p class="lede">Beacon is a local-first Rust monitor for AI model, API, and developer-tool updates. It keeps source links, excerpts, impact signals, and revision history close to every change.</p>
+        <div class="actions"><a class="button" href="https://github.com/fzf54122/beacon#readme">View source and run locally</a><a class="button secondary" href="https://github.com/fzf54122/beacon/tree/main/project/change-radar">Browse the app</a></div>
+      </section>
+      <section>
+        <h2>What Beacon does</h2>
+        <div class="grid">
+          <article class="card"><h3>Official sources</h3><p class="muted">Checks configured RSS and Atom release sources over bounded HTTPS requests. Unsupported HTML candidates remain visibly disabled.</p></article>
+          <article class="card"><h3>Evidence-first changes</h3><p class="muted">Tracks new items and meaningful revisions with the original title, excerpt, publication signal, source link, and content history.</p></article>
+          <article class="card"><h3>Useful prioritization</h3><p class="muted">Applies deterministic categories, impact levels, recommended actions, and user interest matching without requiring an LLM.</p></article>
+          <article class="card"><h3>Local by default</h3><p class="muted">Stores subscriptions, source health, run history, and reading state in a local JSON file. The app listens only on loopback.</p></article>
+        </div>
+      </section>
+      <section>
+        <h2>Run Beacon</h2>
+        <p class="muted">This page is the public product page. The monitor itself runs on your machine; GitHub Pages does not execute the local service or expose your private feed history.</p>
+        <pre><code>git clone https://github.com/fzf54122/beacon.git
+cd beacon/project/change-radar
+cargo run --release --locked
+# open http://127.0.0.1:8765</code></pre>
+      </section>
+      <section>
+        <h2>Release boundary</h2>
+        <p class="muted">The current 1.0 core includes feed monitoring, parsing, local persistence, source health, retries, revision history, impact assessment, filters, and backup validation. It does not claim to be a generic HTML crawler, cloud service, installer, or automatic LLM summarizer.</p>
+      </section>
+    </main>
+    <footer><span>Beacon · fzf</span><span><a href="https://github.com/fzf54122/beacon">GitHub</a> · <a href="https://fzf54122.github.io/">Portfolio</a></span></footer>
+  </div>
+</body>
+</html>
