@@ -159,6 +159,15 @@ fn handle(stream: &mut TcpStream, path: &std::path::Path) -> std::io::Result<()>
             &serde_json::to_string_pretty(&store).unwrap_or_else(|_| "{}".into()),
         );
     }
+    if method == "GET" && route == "/api/settings" {
+        return respond(
+            stream,
+            200,
+            "application/json",
+            &serde_json::json!({"poll_minutes": store.poll_minutes, "interests": store.interests})
+                .to_string(),
+        );
+    }
     if method == "GET" && route == "/api/state" {
         return respond(
             stream,
@@ -166,6 +175,50 @@ fn handle(stream: &mut TcpStream, path: &std::path::Path) -> std::io::Result<()>
             "application/json",
             &serde_json::to_string(&store).unwrap_or_else(|_| "{}".into()),
         );
+    }
+    if method == "POST" && route == "/api/settings" {
+        let settings: serde_json::Value = match serde_json::from_slice(&body) {
+            Ok(value) => value,
+            Err(_) => {
+                return respond(
+                    stream,
+                    400,
+                    "application/json",
+                    "{\"error\":\"invalid settings JSON\"}",
+                )
+            }
+        };
+        if let Some(minutes) = settings.get("poll_minutes").and_then(|v| v.as_u64()) {
+            if !(60..=10080).contains(&minutes) {
+                return respond(
+                    stream,
+                    400,
+                    "application/json",
+                    "{\"error\":\"poll_minutes must be between 60 and 10080\"}",
+                );
+            }
+            store.poll_minutes = minutes;
+        }
+        if let Some(interests) = settings.get("interests").and_then(|v| v.as_array()) {
+            if interests.len() > 100
+                || interests
+                    .iter()
+                    .any(|v| v.as_str().is_none_or(|s| s.len() > 100))
+            {
+                return respond(
+                    stream,
+                    400,
+                    "application/json",
+                    "{\"error\":\"invalid interests\"}",
+                );
+            }
+            store.interests = interests
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect();
+        }
+        save(path, &store).map_err(|e| std::io::Error::other(e.to_string()))?;
+        return respond(stream, 200, "application/json", "{\"ok\":true}");
     }
     if method == "POST" && route == "/api/check" {
         let result = check(&mut store, None);

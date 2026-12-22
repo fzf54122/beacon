@@ -78,6 +78,13 @@ pub struct Store {
     pub changes: Vec<Change>,
     pub states: BTreeMap<String, SourceState>,
     pub baseline_done: Vec<String>,
+    #[serde(default)]
+    pub interests: Vec<String>,
+    #[serde(default = "default_poll_minutes")]
+    pub poll_minutes: u64,
+}
+fn default_poll_minutes() -> u64 {
+    360
 }
 impl Default for Store {
     fn default() -> Self {
@@ -87,6 +94,8 @@ impl Default for Store {
             changes: Vec::new(),
             states: BTreeMap::new(),
             baseline_done: Vec::new(),
+            interests: Vec::new(),
+            poll_minutes: 360,
         }
     }
 }
@@ -871,6 +880,15 @@ mod tests {
         assert_eq!(summary.status, "partially_succeeded");
         assert_eq!(summary.failures[0].kind, "parse_error");
         assert_eq!(summary.added, 2);
+    }
+    #[test]
+    fn store_settings_have_safe_defaults_and_roundtrip() {
+        let store = Store::default();
+        assert_eq!(store.poll_minutes, 360);
+        assert!(store.interests.is_empty());
+        let json = serde_json::to_string(&store).unwrap();
+        let restored: Store = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.poll_minutes, 360);
     }
     #[test]
     fn source_state_roundtrips_new_health_fields() {
