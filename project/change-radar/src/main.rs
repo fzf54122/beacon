@@ -151,6 +151,20 @@ fn handle(stream: &mut TcpStream, path: &std::path::Path) -> std::io::Result<()>
             )
         }
     };
+    if method == "GET" && route == "/api/metrics" {
+        let unread = store
+            .changes
+            .iter()
+            .filter(|c| !c.read && !c.hidden)
+            .count();
+        let starred = store.changes.iter().filter(|c| c.starred).count();
+        let revisions = store
+            .changes
+            .iter()
+            .map(|c| c.revisions.len())
+            .sum::<usize>();
+        return respond(stream,200,"application/json",&serde_json::json!({"changes":store.changes.len(),"unread":unread,"starred":starred,"revisions":revisions,"sources":store.sources.len()}).to_string());
+    }
     if method == "GET" && route == "/api/export" {
         return respond(
             stream,
@@ -228,6 +242,56 @@ fn handle(stream: &mut TcpStream, path: &std::path::Path) -> std::io::Result<()>
             200,
             "application/json",
             &serde_json::to_string(&result).unwrap_or_else(|_| "{}".into()),
+        );
+    }
+    if method == "POST" && route.starts_with("/api/check/") {
+        let id = &route[11..];
+        if !store.sources.iter().any(|source| source.id == id) {
+            return respond(
+                stream,
+                404,
+                "application/json",
+                "{\"error\":\"source not found\"}",
+            );
+        }
+        let result = check(&mut store, Some(id));
+        save(path, &store).map_err(|e| std::io::Error::other(e.to_string()))?;
+        return respond(
+            stream,
+            200,
+            "application/json",
+            &serde_json::to_string(&result).unwrap_or_else(|_| "{}".into()),
+        );
+    }
+    if method == "GET" && route == "/api/run" {
+        return respond(
+            stream,
+            200,
+            "application/json",
+            &serde_json::to_string(&store.last_run).unwrap_or_else(|_| "null".into()),
+        );
+    }
+    if method == "GET" && route.starts_with("/api/source/") {
+        let id = &route[12..];
+        let Some(source) = store.sources.iter().find(|source| source.id == id) else {
+            return respond(
+                stream,
+                404,
+                "application/json",
+                "{\"error\":\"source not found\"}",
+            );
+        };
+        let state = store.states.get(id);
+        let changes: Vec<_> = store
+            .changes
+            .iter()
+            .filter(|change| change.observation.source_id == id)
+            .collect();
+        return respond(
+            stream,
+            200,
+            "application/json",
+            &serde_json::json!({"source": source, "state": state, "changes": changes}).to_string(),
         );
     }
     if method == "POST" && route == "/api/source" {

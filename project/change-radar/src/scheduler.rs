@@ -37,7 +37,14 @@ pub fn spawn(
                         if let Err(error) = save(&data, &store) {
                             eprintln!("scheduled check persistence failed: {error}");
                         }
-                        eprintln!("scheduled check: {result:?}");
+                        eprintln!(
+                            "scheduled check status={} checked={} failed={} added={} revised={}",
+                            result.status,
+                            result.checked,
+                            result.failed,
+                            result.added,
+                            result.revised
+                        );
                     }
                     Err(error) => eprintln!("scheduled check could not load local store: {error}"),
                 }

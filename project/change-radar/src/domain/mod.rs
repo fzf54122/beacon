@@ -48,12 +48,29 @@ pub struct Assessment {
     pub urgency: String,
     pub rationale: String,
     pub evidence: String,
+    #[serde(default)]
+    pub related_interests: Vec<String>,
+    #[serde(default)]
+    pub impact: String,
+    #[serde(default)]
+    pub action: String,
+    #[serde(default)]
+    pub confidence: String,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Revision {
+    pub observed_at: u64,
+    pub title: String,
+    pub excerpt: String,
+    pub fingerprint: String,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Change {
     pub id: String,
     pub observation: Observation,
     pub assessment: Assessment,
+    #[serde(default)]
+    pub revisions: Vec<Revision>,
     pub first_seen: u64,
     pub updated: bool,
     pub read: bool,
@@ -72,6 +89,18 @@ pub struct SourceState {
     pub content_fingerprint: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunRecord {
+    pub status: String,
+    pub started_at: u64,
+    pub finished_at: u64,
+    pub checked: usize,
+    pub failed: usize,
+    pub added: usize,
+    pub revised: usize,
+    #[serde(default)]
+    pub failures: Vec<SourceFailure>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Store {
     pub version: u32,
     pub sources: Vec<Source>,
@@ -82,6 +111,8 @@ pub struct Store {
     pub interests: Vec<String>,
     #[serde(default = "default_poll_minutes")]
     pub poll_minutes: u64,
+    #[serde(default)]
+    pub last_run: Option<RunRecord>,
 }
 fn default_poll_minutes() -> u64 {
     360
@@ -96,6 +127,7 @@ impl Default for Store {
             baseline_done: Vec::new(),
             interests: Vec::new(),
             poll_minutes: 360,
+            last_run: None,
         }
     }
 }
@@ -520,7 +552,19 @@ pub fn mark(
     }
 }
 pub fn assess(obs: &Observation) -> Assessment {
+    assess_for_interests(obs, &[])
+}
+
+pub fn assess_for_interests(obs: &Observation, interests: &[String]) -> Assessment {
     let text = format!("{} {}", obs.title, obs.excerpt).to_lowercase();
+    let related_interests = interests
+        .iter()
+        .filter(|interest| {
+            let needle = interest.trim().to_lowercase();
+            !needle.is_empty() && text.contains(&needle)
+        })
+        .cloned()
+        .collect::<Vec<_>>();
     let (category, urgency, rationale) = if [
         "deprecat",
         "sunset",
@@ -580,15 +624,41 @@ pub fn assess(obs: &Observation) -> Assessment {
             "Impact pending confirmation; review the original source.",
         )
     };
+    let (impact, action) = match category {
+        Category::Deprecation => ("high", "确认迁移窗口、受影响版本和替代方案"),
+        Category::Security => ("high", "核对受影响范围并按官方修复建议处理"),
+        Category::Pricing => ("high", "核对生效日期、额度和账单影响"),
+        Category::ApiChange => ("medium", "对照当前调用参数和兼容性说明做回归"),
+        Category::NewModel => ("medium", "确认能力、区域和可用版本是否值得采用"),
+        Category::ToolFeature => ("low", "按需查看功能，不把公告当作必须升级"),
+        Category::General => ("unknown", "查看官方原文后再判断是否需要行动"),
+    };
+    let rationale = if related_interests.is_empty() {
+        rationale.to_string()
+    } else {
+        format!(
+            "关联关注对象：{}。{}",
+            related_interests.join("、"),
+            rationale
+        )
+    };
     Assessment {
         category,
         urgency: urgency.into(),
-        rationale: rationale.into(),
+        rationale,
         evidence: format!("{} {}", obs.title, obs.excerpt)
             .trim()
             .chars()
             .take(600)
             .collect(),
+        related_interests: related_interests.clone(),
+        impact: impact.into(),
+        action: action.into(),
+        confidence: if related_interests.is_empty() {
+            "rule".into()
+        } else {
+            "matched_interest".into()
+        },
     }
 }
 pub fn record_observation(store: &mut Store, obs: Observation, baseline: bool) -> (bool, bool) {
@@ -596,7 +666,13 @@ pub fn record_observation(store: &mut Store, obs: Observation, baseline: bool) -
         c.observation.source_id == obs.source_id && c.observation.external_key == obs.external_key
     }) {
         if c.observation.fingerprint != obs.fingerprint {
-            c.assessment = assess(&obs);
+            c.revisions.push(Revision {
+                observed_at: now(),
+                title: c.observation.title.clone(),
+                excerpt: c.observation.excerpt.clone(),
+                fingerprint: c.observation.fingerprint.clone(),
+            });
+            c.assessment = assess_for_interests(&obs, &store.interests);
             c.observation = obs;
             c.updated = true;
             return (false, true);
@@ -604,11 +680,12 @@ pub fn record_observation(store: &mut Store, obs: Observation, baseline: bool) -
         return (false, false);
     }
     let id = hash(&format!("{}\n{}", obs.source_id, obs.external_key));
-    let assessment = assess(&obs);
+    let assessment = assess_for_interests(&obs, &store.interests);
     store.changes.push(Change {
         id,
         observation: obs,
         assessment,
+        revisions: Vec::new(),
         first_seen: now(),
         updated: false,
         read: baseline,
@@ -617,7 +694,7 @@ pub fn record_observation(store: &mut Store, obs: Observation, baseline: bool) -
     });
     (!baseline, false)
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceFailure {
     pub source_id: String,
     pub kind: String,
@@ -639,6 +716,7 @@ pub fn check(store: &mut Store, only: Option<&str>) -> RunSummary {
         .filter(|s| s.enabled && only.is_none_or(|id| id == s.id))
         .cloned()
         .collect();
+    let started_at = now();
     let mut failed = 0;
     let mut checked = 0;
     let mut added = 0;
@@ -734,8 +812,19 @@ pub fn check(store: &mut Store, only: Option<&str>) -> RunSummary {
     } else {
         "succeeded"
     };
+    let status = status.to_string();
+    store.last_run = Some(RunRecord {
+        status: status.clone(),
+        started_at,
+        finished_at: now(),
+        checked,
+        failed,
+        added,
+        revised,
+        failures: failures.clone(),
+    });
     RunSummary {
-        status: status.into(),
+        status,
         checked,
         failed,
         added,
@@ -827,14 +916,62 @@ mod tests {
             excerpt: "Quota changes next month".into(),
             fingerprint: fingerprint("Pricing update", "Quota changes next month"),
         };
-        assert_eq!(assess(&obs).category, Category::Pricing);
-        assert_eq!(assess(&obs).urgency, "review");
+        assert_eq!(
+            assess_for_interests(&obs, &["Pricing".into()]).category,
+            Category::Pricing
+        );
+        assert_eq!(
+            assess_for_interests(&obs, &["Pricing".into()]).urgency,
+            "review"
+        );
+        assert_eq!(
+            assess_for_interests(&obs, &["Pricing".into()]).related_interests,
+            vec!["Pricing"]
+        );
         obs.title = "Minor docs update".into();
         obs.excerpt = "Clarified wording".into();
-        let assessment = assess(&obs);
+        let assessment = assess_for_interests(&obs, &[]);
         assert_eq!(assessment.category, Category::General);
         assert_eq!(assessment.urgency, "confirm");
         assert!(assessment.evidence.contains("Clarified wording"));
+    }
+    #[test]
+    fn revision_history_preserves_previous_evidence() {
+        let mut store = Store::default();
+        let first = Observation {
+            source_id: "s".into(),
+            external_key: "k".into(),
+            title: "Old".into(),
+            url: "https://example.com".into(),
+            published: None,
+            excerpt: "old evidence".into(),
+            fingerprint: fingerprint("Old", "old evidence"),
+        };
+        let mut second = first.clone();
+        second.title = "New".into();
+        second.excerpt = "new evidence".into();
+        second.fingerprint = fingerprint("New", "new evidence");
+        record_observation(&mut store, first, false);
+        record_observation(&mut store, second, false);
+        assert_eq!(store.changes[0].revisions.len(), 1);
+        assert_eq!(store.changes[0].revisions[0].title, "Old");
+        assert_eq!(store.changes[0].observation.title, "New");
+    }
+    #[test]
+    fn impact_matrix_stays_deterministic() {
+        let obs = Observation {
+            source_id: "s".into(),
+            external_key: "k".into(),
+            title: "API deprecation".into(),
+            url: "https://example.com".into(),
+            published: None,
+            excerpt: "Claude API endpoint will retire".into(),
+            fingerprint: fingerprint("API deprecation", "Claude API endpoint will retire"),
+        };
+        let a = assess_for_interests(&obs, &["Claude API".into()]);
+        assert_eq!(a.impact, "high");
+        assert_eq!(a.action, "确认迁移窗口、受影响版本和替代方案");
+        assert_eq!(a.related_interests, vec!["Claude API"]);
     }
     #[test]
     fn atom_entries_and_xml_entities_parse() {
